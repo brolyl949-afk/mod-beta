@@ -9,7 +9,6 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y gcc-arm-none-eabi binutils-arm-none-eabi libnewlib-arm-none-eabi
-          arm-none-eabi-gcc --version
       - name: Pasang Rust nightly
         run: |
           rustup toolchain install nightly --component rust-src
@@ -20,6 +19,14 @@ jobs:
         run: |
           cargo forge new beta-test
           cd beta-test
+          cat > src/lib.rs <<'RS'
+          #![no_std]
+
+          #[forge::entry]
+          fn main() {
+              forge::os::this_thread::sleep_for(core::time::Duration::from_secs(90));
+          }
+          RS
           cargo forge build --release
       - name: Simpan hasil
         uses: actions/upload-artifact@v4
@@ -28,5 +35,4 @@ jobs:
           path: |
             beta-test/**/*.nro
             beta-test/src/**
-            beta-test/Cargo.toml
           if-no-files-found: error
