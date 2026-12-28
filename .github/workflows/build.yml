@@ -1,4 +1,4 @@
-name: Build NRO beta 5b
+name: Build NRO beta 5c
 on: workflow_dispatch
 
 jobs:
@@ -17,8 +17,8 @@ jobs:
         run: cargo install cargo-mhgu-forge
       - name: Buat dan build plugin
         run: |
-          cargo forge new beta5b
-          cd beta5b
+          cargo forge new beta5c
+          cd beta5c
           sed -i 's/^mhgu-forge = .*/mhgu-forge = { version = "2.0.0", features = ["imgui"] }/' Cargo.toml
           cat > src/lib.rs <<'RS'
           #![no_std]
@@ -33,10 +33,13 @@ jobs:
           static FASE: AtomicU32 = AtomicU32::new(0);
           static SASARAN: AtomicU32 = AtomicU32::new(0);
           static COBA: AtomicU32 = AtomicU32::new(0);
-          static JADI: AtomicU32 = AtomicU32::new(0);
+          static FRAME: AtomicU32 = AtomicU32::new(0);
+          static AWAL: AtomicU32 = AtomicU32::new(0);
+          static LAMA: AtomicU32 = AtomicU32::new(0);
 
+          // Jeda (dalam frame) dari mulai tebasan sampai diulang. Ubah angka ini untuk menyetel.
+          const TUNDA: u32 = 30;
           const TEBAS: u32 = 0x0010_001B;
-          const DIAM: u32 = 0x0001_0000;
 
           unsafe fn aksi(actor: *const u8) -> u32 {
               let a = core::ptr::read_volatile(actor.add(0x2506) as *const u16) as u32;
@@ -48,30 +51,33 @@ jobs:
               let siapa = actor as usize as u32;
               let v = unsafe { aksi(actor) };
               let fase = FASE.load(Relaxed);
+              let kini = FRAME.load(Relaxed);
               if fase == 0 {
                   if v == TEBAS {
                       SASARAN.store(siapa, Relaxed);
+                      AWAL.store(kini, Relaxed);
                       FASE.store(1, Relaxed);
                   }
                   return;
               }
-              if SASARAN.load(Relaxed) != siapa || v == TEBAS {
+              if SASARAN.load(Relaxed) != siapa {
                   return;
               }
-              if fase == 1 && v == DIAM {
+              if v != TEBAS {
+                  LAMA.store(kini.wrapping_sub(AWAL.load(Relaxed)), Relaxed);
+                  FASE.store(0, Relaxed);
+                  return;
+              }
+              if fase == 1 && kini.wrapping_sub(AWAL.load(Relaxed)) >= TUNDA {
                   let alamat = forge::mem::text_addr() as usize + 0x2831e0;
                   let mulai: extern "C" fn(*const u8, u32, u32, u32) =
                       unsafe { core::mem::transmute(alamat) };
+                  FASE.store(2, Relaxed);
                   COBA.fetch_add(1, Relaxed);
                   mulai(actor, 0x10, 0x1B, 0);
-                  if unsafe { aksi(actor) } == TEBAS {
-                      JADI.fetch_add(1, Relaxed);
-                      FASE.store(2, Relaxed);
-                      return;
-                  }
               }
-              FASE.store(0, Relaxed);
           }
+
 
           #[forge::hook(offset = 0x268818)]
 
@@ -111,10 +117,11 @@ jobs:
 
           #[forge::imgui_free_render]
           fn gambar() {
+              FRAME.fetch_add(1, Relaxed);
               let mut t = Teks { isi: [0; 512], n: 0 };
               let v = KINI.load(Relaxed);
-              let _ = write!(t, "BETA 5B\ncoba: {} jadi: {}\npanggil: {}\nkini: {:04X} {:04X}\nriwayat (atas = terbaru):\n",
-                  COBA.load(Relaxed), JADI.load(Relaxed), PANGGIL.load(Relaxed), v >> 16, v & 0xffff);
+              let _ = write!(t, "BETA 5C\ncoba: {} tunda: {} lama: {}\npanggil: {}\nkini: {:04X} {:04X}\nriwayat (atas = terbaru):\n",
+                  COBA.load(Relaxed), TUNDA, LAMA.load(Relaxed), PANGGIL.load(Relaxed), v >> 16, v & 0xffff);
               for r in RIWAYAT.iter() {
                   let v = r.load(Relaxed);
                   let _ = write!(t, "{:04X} {:04X}\n", v >> 16, v & 0xffff);
@@ -136,8 +143,9 @@ jobs:
       - name: Simpan hasil
         uses: actions/upload-artifact@v4
         with:
-          name: beta5b
+          name: beta5c
           path: |
-            beta5b/**/*.nro
-            beta5b/src/**
+            beta5c/**/*.nro
+            beta5c/src/**
           if-no-files-found: error
+          
