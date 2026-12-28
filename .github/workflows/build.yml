@@ -1,4 +1,4 @@
-name: Build NRO beta 5c
+name: Build NRO beta 5d
 on: workflow_dispatch
 
 jobs:
@@ -17,8 +17,8 @@ jobs:
         run: cargo install cargo-mhgu-forge
       - name: Buat dan build plugin
         run: |
-          cargo forge new beta5c
-          cd beta5c
+          cargo forge new beta5d
+          cd beta5d
           sed -i 's/^mhgu-forge = .*/mhgu-forge = { version = "2.0.0", features = ["imgui"] }/' Cargo.toml
           cat > src/lib.rs <<'RS'
           #![no_std]
@@ -35,10 +35,12 @@ jobs:
           static COBA: AtomicU32 = AtomicU32::new(0);
           static FRAME: AtomicU32 = AtomicU32::new(0);
           static AWAL: AtomicU32 = AtomicU32::new(0);
-          static LAMA: AtomicU32 = AtomicU32::new(0);
+          static GUARD: AtomicU32 = AtomicU32::new(0);
 
           // Jeda (dalam frame) dari mulai tebasan sampai diulang. Ubah angka ini untuk menyetel.
-          const TUNDA: u32 = 30;
+          const TUNDA: u32 = 40;
+          // Jeda dari tebasan kedua sampai dipotong ke guard.
+          const TUNDA_GUARD: u32 = 45;
           const TEBAS: u32 = 0x0010_001B;
 
           unsafe fn aksi(actor: *const u8) -> u32 {
@@ -64,20 +66,29 @@ jobs:
                   return;
               }
               if v != TEBAS {
-                  LAMA.store(kini.wrapping_sub(AWAL.load(Relaxed)), Relaxed);
                   FASE.store(0, Relaxed);
                   return;
               }
-              if fase == 1 && kini.wrapping_sub(AWAL.load(Relaxed)) >= TUNDA {
-                  let alamat = forge::mem::text_addr() as usize + 0x2831e0;
-                  let mulai: extern "C" fn(*const u8, u32, u32, u32) =
-                      unsafe { core::mem::transmute(alamat) };
+              let lewat = kini.wrapping_sub(AWAL.load(Relaxed));
+              let ulang = fase == 1 && lewat >= TUNDA;
+              let jaga = fase == 2 && lewat >= TUNDA_GUARD;
+              if !ulang && !jaga {
+                  return;
+              }
+              let alamat = forge::mem::text_addr() as usize + 0x2831e0;
+              let mulai: extern "C" fn(*const u8, u32, u32, u32) =
+                  unsafe { core::mem::transmute(alamat) };
+              if ulang {
                   FASE.store(2, Relaxed);
+                  AWAL.store(kini, Relaxed);
                   COBA.fetch_add(1, Relaxed);
                   mulai(actor, 0x10, 0x1B, 0);
+              } else {
+                  FASE.store(0, Relaxed);
+                  GUARD.fetch_add(1, Relaxed);
+                  mulai(actor, 0x20, 0x00, 0);
               }
           }
-
 
           #[forge::hook(offset = 0x268818)]
 
@@ -120,8 +131,8 @@ jobs:
               FRAME.fetch_add(1, Relaxed);
               let mut t = Teks { isi: [0; 512], n: 0 };
               let v = KINI.load(Relaxed);
-              let _ = write!(t, "BETA 5C\ncoba: {} tunda: {} lama: {}\npanggil: {}\nkini: {:04X} {:04X}\nriwayat (atas = terbaru):\n",
-                  COBA.load(Relaxed), TUNDA, LAMA.load(Relaxed), PANGGIL.load(Relaxed), v >> 16, v & 0xffff);
+              let _ = write!(t, "BETA 5D\ncoba: {} guard: {}\npanggil: {}\nkini: {:04X} {:04X}\nriwayat (atas = terbaru):\n",
+                  COBA.load(Relaxed), GUARD.load(Relaxed), PANGGIL.load(Relaxed), v >> 16, v & 0xffff);
               for r in RIWAYAT.iter() {
                   let v = r.load(Relaxed);
                   let _ = write!(t, "{:04X} {:04X}\n", v >> 16, v & 0xffff);
@@ -143,9 +154,9 @@ jobs:
       - name: Simpan hasil
         uses: actions/upload-artifact@v4
         with:
-          name: beta5c
+          name: beta5d
           path: |
-            beta5c/**/*.nro
-            beta5c/src/**
+            beta5d/**/*.nro
+            beta5d/src/**
           if-no-files-found: error
           
