@@ -1,4 +1,4 @@
-name: Build NRO beta
+name: Build NRO beta 5b
 on: workflow_dispatch
 
 jobs:
@@ -17,8 +17,8 @@ jobs:
         run: cargo install cargo-mhgu-forge
       - name: Buat dan build plugin
         run: |
-          cargo forge new beta-test
-          cd beta-test
+          cargo forge new beta5b
+          cd beta5b
           sed -i 's/^mhgu-forge = .*/mhgu-forge = { version = "2.0.0", features = ["imgui"] }/' Cargo.toml
           cat > src/lib.rs <<'RS'
           #![no_std]
@@ -30,7 +30,51 @@ jobs:
           static KINI: AtomicU32 = AtomicU32::new(0);
           static RIWAYAT: [AtomicU32; 12] = [const { AtomicU32::new(0) }; 12];
 
+          static FASE: AtomicU32 = AtomicU32::new(0);
+          static SASARAN: AtomicU32 = AtomicU32::new(0);
+          static COBA: AtomicU32 = AtomicU32::new(0);
+          static JADI: AtomicU32 = AtomicU32::new(0);
+
+          const TEBAS: u32 = 0x0010_001B;
+          const DIAM: u32 = 0x0001_0000;
+
+          unsafe fn aksi(actor: *const u8) -> u32 {
+              let a = core::ptr::read_volatile(actor.add(0x2506) as *const u16) as u32;
+              let b = core::ptr::read_volatile(actor.add(0x250a) as *const u16) as u32;
+              (a << 16) | b
+          }
+
+          fn dobel(actor: *const u8) {
+              let siapa = actor as usize as u32;
+              let v = unsafe { aksi(actor) };
+              let fase = FASE.load(Relaxed);
+              if fase == 0 {
+                  if v == TEBAS {
+                      SASARAN.store(siapa, Relaxed);
+                      FASE.store(1, Relaxed);
+                  }
+                  return;
+              }
+              if SASARAN.load(Relaxed) != siapa || v == TEBAS {
+                  return;
+              }
+              if fase == 1 && v == DIAM {
+                  let alamat = forge::mem::text_addr() as usize + 0x2831e0;
+                  let mulai: extern "C" fn(*const u8, u32, u32, u32) =
+                      unsafe { core::mem::transmute(alamat) };
+                  COBA.fetch_add(1, Relaxed);
+                  mulai(actor, 0x10, 0x1B, 0);
+                  if unsafe { aksi(actor) } == TEBAS {
+                      JADI.fetch_add(1, Relaxed);
+                      FASE.store(2, Relaxed);
+                      return;
+                  }
+              }
+              FASE.store(0, Relaxed);
+          }
+
           #[forge::hook(offset = 0x268818)]
+
           fn pantau_hunter(actor: *const u8) -> u32 {
               if !actor.is_null() && (actor as usize) & 3 == 0 {
                   let a = unsafe { core::ptr::read_volatile(actor.add(0x2506) as *const u16) } as u32;
@@ -44,7 +88,11 @@ jobs:
                       RIWAYAT[0].store(v, Relaxed);
                   }
               }
-              original!(actor)
+              let hasil = original!(actor);
+              if !actor.is_null() && (actor as usize) & 3 == 0 {
+                  dobel(actor);
+              }
+              hasil
           }
 
           struct Teks {
@@ -65,18 +113,14 @@ jobs:
           fn gambar() {
               let mut t = Teks { isi: [0; 512], n: 0 };
               let v = KINI.load(Relaxed);
-              let _ = write!(t, "PEREKAM GS\npanggil: {}\nkini: {:04X} {:04X}\nriwayat (atas = terbaru):\n",
-                  PANGGIL.load(Relaxed), v >> 16, v & 0xffff);
+              let _ = write!(t, "BETA 5B\ncoba: {} jadi: {}\npanggil: {}\nkini: {:04X} {:04X}\nriwayat (atas = terbaru):\n",
+                  COBA.load(Relaxed), JADI.load(Relaxed), PANGGIL.load(Relaxed), v >> 16, v & 0xffff);
               for r in RIWAYAT.iter() {
                   let v = r.load(Relaxed);
                   let _ = write!(t, "{:04X} {:04X}\n", v >> 16, v & 0xffff);
               }
               unsafe {
-                  forge::sys::imgui::igBegin(
-                      c"Perekam".as_ptr().cast(),
-                      core::ptr::null_mut(),
-                      forge::sys::imgui::ImGuiWindowFlags(0),
-                  );
+                  forge::sys::imgui::igBegin(c"Perekam".as_ptr().cast(), core::ptr::null_mut(), forge::sys::imgui::ImGuiWindowFlags(0));
                   let awal = t.isi.as_ptr();
                   forge::sys::imgui::igTextUnformatted(awal.cast(), awal.add(t.n).cast());
                   forge::sys::imgui::igEnd();
@@ -92,8 +136,8 @@ jobs:
       - name: Simpan hasil
         uses: actions/upload-artifact@v4
         with:
-          name: beta-test
+          name: beta5b
           path: |
-            beta-test/**/*.nro
-            beta-test/src/**
+            beta5b/**/*.nro
+            beta5b/src/**
           if-no-files-found: error
