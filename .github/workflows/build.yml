@@ -1,4 +1,4 @@
-name: Build NRO beta 6d
+name: Build NRO beta 6e
 on: workflow_dispatch
 
 jobs:
@@ -17,8 +17,8 @@ jobs:
         run: cargo install cargo-mhgu-forge
       - name: Buat dan build plugin
         run: |
-          cargo forge new beta6d
-          cd beta6d
+          cargo forge new beta6e
+          cd beta6e
           sed -i 's/^mhgu-forge = .*/mhgu-forge = { version = "2.0.0", features = ["imgui"] }/' Cargo.toml
           cat > src/lib.rs <<'RS'
           #![no_std]
@@ -33,8 +33,10 @@ jobs:
           static KINI: AtomicU32 = AtomicU32::new(0);
           static QY: AtomicU32 = AtomicU32::new(0);
           static QW: AtomicU32 = AtomicU32::new(0);
+          static SX: AtomicU32 = AtomicU32::new(0);
+          static SY: AtomicU32 = AtomicU32::new(0);
 
-          // Geser ke arah hadap saat menahan charge.
+          // Jalan ke arah hadap saat charge, hanya kalau analog didorong.
           const LANGKAH: f32 = 2.0;
 
           fn pantau(actor: *mut u8) {
@@ -59,7 +61,10 @@ jobs:
               let sah = panjang > 0.98 && panjang < 1.02;
               let f = FRAME.load(Relaxed);
               let charge = a == 0x10 && (b == 0x13 || b == 0x15 || b == 0x1a);
-              if sah && charge && DORONG_FRAME.swap(f, Relaxed) != f {
+              let sx = f32::from_bits(SX.load(Relaxed));
+              let sy = f32::from_bits(SY.load(Relaxed));
+              let didorong = sx * sx + sy * sy > 0.09;
+              if sah && charge && didorong && DORONG_FRAME.swap(f, Relaxed) != f {
                   // Arah depan untuk rotasi sumbu Y saja.
                   let dx = 2.0 * (qx * qz + qw * qy);
                   let dz = 1.0 - 2.0 * (qx * qx + qy * qy);
@@ -105,10 +110,12 @@ jobs:
           #[forge::imgui_free_render]
           fn gambar() {
               FRAME.fetch_add(1, Relaxed);
+              let (sx, sy) = forge::input::Input::get_stick_l();
+              SX.store(sx.to_bits(), Relaxed);
+              SY.store(sy.to_bits(), Relaxed);
               let mut t = Teks { isi: [0; 1024], n: 0 };
               let v = KINI.load(Relaxed);
-              let _ = write!(t, "6D {:04X} {:04X}\nd={}\ny={:.2} w={:.2}", v >> 16, v & 0xffff, DORONG.load(Relaxed),
-                  f32::from_bits(QY.load(Relaxed)), f32::from_bits(QW.load(Relaxed)));
+              let _ = write!(t, "6E {:04X} {:04X}\nd={}\nL {:.1} {:.1}", v >> 16, v & 0xffff, DORONG.load(Relaxed), sx, sy);
               unsafe {
                   forge::sys::imgui::igBegin(c"Posisi".as_ptr().cast(), core::ptr::null_mut(), forge::sys::imgui::ImGuiWindowFlags(0));
                   let awal = t.isi.as_ptr();
@@ -126,9 +133,9 @@ jobs:
       - name: Simpan hasil
         uses: actions/upload-artifact@v4
         with:
-          name: beta6d
+          name: beta6e
           path: |
-            beta6d/**/*.nro
-            beta6d/src/**
+            beta6e/**/*.nro
+            beta6e/src/**
           if-no-files-found: error
           
