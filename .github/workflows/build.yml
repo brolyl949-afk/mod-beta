@@ -1,4 +1,4 @@
-name: Build NRO beta 5d
+name: Build NRO beta 6a
 on: workflow_dispatch
 
 jobs:
@@ -17,8 +17,8 @@ jobs:
         run: cargo install cargo-mhgu-forge
       - name: Buat dan build plugin
         run: |
-          cargo forge new beta5d
-          cd beta5d
+          cargo forge new beta6a
+          cd beta6a
           sed -i 's/^mhgu-forge = .*/mhgu-forge = { version = "2.0.0", features = ["imgui"] }/' Cargo.toml
           cat > src/lib.rs <<'RS'
           #![no_std]
@@ -26,94 +26,66 @@ jobs:
           use core::fmt::Write;
           use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
-          static PANGGIL: AtomicU32 = AtomicU32::new(0);
-          static KINI: AtomicU32 = AtomicU32::new(0);
-          static RIWAYAT: [AtomicU32; 12] = [const { AtomicU32::new(0) }; 12];
-
-          static FASE: AtomicU32 = AtomicU32::new(0);
-          static SASARAN: AtomicU32 = AtomicU32::new(0);
-          static COBA: AtomicU32 = AtomicU32::new(0);
+          const N: usize = 384;
+          static HUNTER: AtomicU32 = AtomicU32::new(0);
           static FRAME: AtomicU32 = AtomicU32::new(0);
-          static AWAL: AtomicU32 = AtomicU32::new(0);
-          static GUARD: AtomicU32 = AtomicU32::new(0);
+          static TERAKHIR: AtomicU32 = AtomicU32::new(0);
+          static LALU: AtomicU32 = AtomicU32::new(0);
+          static KINI: AtomicU32 = AtomicU32::new(0);
+          static NILAI: [AtomicU32; N] = [const { AtomicU32::new(0) }; N];
+          static GERAK: [AtomicU32; N] = [const { AtomicU32::new(0) }; N];
+          static DIAM: [AtomicU32; N] = [const { AtomicU32::new(0) }; N];
 
-          // Jeda (dalam frame) dari mulai tebasan sampai diulang. Ubah angka ini untuk menyetel.
-          const TUNDA: u32 = 40;
-          // Jeda dari tebasan kedua sampai dipotong ke guard.
-          const TUNDA_GUARD: u32 = 45;
-          const TEBAS: u32 = 0x0010_001B;
-
-          unsafe fn aksi(actor: *const u8) -> u32 {
-              let a = core::ptr::read_volatile(actor.add(0x2506) as *const u16) as u32;
-              let b = core::ptr::read_volatile(actor.add(0x250a) as *const u16) as u32;
-              (a << 16) | b
-          }
-
-          fn dobel(actor: *const u8) {
+          fn pantau(actor: *const u8) {
               let siapa = actor as usize as u32;
-              let v = unsafe { aksi(actor) };
-              let fase = FASE.load(Relaxed);
-              let kini = FRAME.load(Relaxed);
-              if fase == 0 {
-                  if v == TEBAS {
-                      SASARAN.store(siapa, Relaxed);
-                      AWAL.store(kini, Relaxed);
-                      FASE.store(1, Relaxed);
+              let a = unsafe { core::ptr::read_volatile(actor.add(0x2506) as *const u16) } as u32;
+              let b = unsafe { core::ptr::read_volatile(actor.add(0x250a) as *const u16) } as u32;
+              let v = (a << 16) | b;
+              // Hunter dikenali saat menyerang atau guard.
+              if (a == 0x10 || a == 0x20) && HUNTER.load(Relaxed) != siapa {
+                  HUNTER.store(siapa, Relaxed);
+                  for i in 0..N {
+                      GERAK[i].store(0, Relaxed);
+                      DIAM[i].store(0, Relaxed);
                   }
+              }
+              if HUNTER.load(Relaxed) != siapa {
                   return;
               }
-              if SASARAN.load(Relaxed) != siapa {
+              KINI.store(v, Relaxed);
+              let f = FRAME.load(Relaxed);
+              if f.wrapping_sub(TERAKHIR.load(Relaxed)) < 15 {
                   return;
               }
-              if v != TEBAS {
-                  FASE.store(0, Relaxed);
-                  return;
-              }
-              let lewat = kini.wrapping_sub(AWAL.load(Relaxed));
-              let ulang = fase == 1 && lewat >= TUNDA;
-              let jaga = fase == 2 && lewat >= TUNDA_GUARD;
-              if !ulang && !jaga {
-                  return;
-              }
-              let alamat = forge::mem::text_addr() as usize + 0x2831e0;
-              let mulai: extern "C" fn(*const u8, u32, u32, u32) =
-                  unsafe { core::mem::transmute(alamat) };
-              if ulang {
-                  FASE.store(2, Relaxed);
-                  AWAL.store(kini, Relaxed);
-                  COBA.fetch_add(1, Relaxed);
-                  mulai(actor, 0x10, 0x1B, 0);
-              } else {
-                  FASE.store(0, Relaxed);
-                  GUARD.fetch_add(1, Relaxed);
-                  mulai(actor, 0x20, 0x00, 0);
+              TERAKHIR.store(f, Relaxed);
+              let diam = v == 0x0001_0000 && LALU.load(Relaxed) == v;
+              LALU.store(v, Relaxed);
+              for i in 0..N {
+                  let baru = unsafe { core::ptr::read_volatile(actor.add(i * 4) as *const u32) };
+                  let lama = NILAI[i].swap(baru, Relaxed);
+                  let x = f32::from_bits(baru);
+                  let y = f32::from_bits(lama);
+                  if x.is_finite() && y.is_finite() && x.abs() > 1.0 && x.abs() < 1.0e6 && (x - y).abs() > 5.0 {
+                      if diam {
+                          DIAM[i].fetch_add(1, Relaxed);
+                      } else {
+                          GERAK[i].fetch_add(1, Relaxed);
+                      }
+                  }
               }
           }
 
           #[forge::hook(offset = 0x268818)]
-
           fn pantau_hunter(actor: *const u8) -> u32 {
-              if !actor.is_null() && (actor as usize) & 3 == 0 {
-                  let a = unsafe { core::ptr::read_volatile(actor.add(0x2506) as *const u16) } as u32;
-                  let b = unsafe { core::ptr::read_volatile(actor.add(0x250a) as *const u16) } as u32;
-                  let v = (a << 16) | b;
-                  PANGGIL.fetch_add(1, Relaxed);
-                  if KINI.swap(v, Relaxed) != v {
-                      for i in (1..12).rev() {
-                          RIWAYAT[i].store(RIWAYAT[i - 1].load(Relaxed), Relaxed);
-                      }
-                      RIWAYAT[0].store(v, Relaxed);
-                  }
-              }
               let hasil = original!(actor);
               if !actor.is_null() && (actor as usize) & 3 == 0 {
-                  dobel(actor);
+                  pantau(actor);
               }
               hasil
           }
 
           struct Teks {
-              isi: [u8; 512],
+              isi: [u8; 1024],
               n: usize,
           }
 
@@ -129,16 +101,23 @@ jobs:
           #[forge::imgui_free_render]
           fn gambar() {
               FRAME.fetch_add(1, Relaxed);
-              let mut t = Teks { isi: [0; 512], n: 0 };
+              let mut t = Teks { isi: [0; 1024], n: 0 };
               let v = KINI.load(Relaxed);
-              let _ = write!(t, "BETA 5D\ncoba: {} guard: {}\npanggil: {}\nkini: {:04X} {:04X}\nriwayat (atas = terbaru):\n",
-                  COBA.load(Relaxed), GUARD.load(Relaxed), PANGGIL.load(Relaxed), v >> 16, v & 0xffff);
-              for r in RIWAYAT.iter() {
-                  let v = r.load(Relaxed);
-                  let _ = write!(t, "{:04X} {:04X}\n", v >> 16, v & 0xffff);
+              let _ = write!(t, "BETA 6A posisi\nkini: {:04X} {:04X}\n", v >> 16, v & 0xffff);
+              if HUNTER.load(Relaxed) == 0 {
+                  let _ = write!(t, "serang dulu sekali\n");
+              }
+              let mut baris = 0;
+              for i in 0..N {
+                  let g = GERAK[i].load(Relaxed);
+                  if g >= 4 && DIAM[i].load(Relaxed) * 4 < g && baris < 16 {
+                      let x = f32::from_bits(NILAI[i].load(Relaxed));
+                      let _ = write!(t, "{:03X}: {:.0} ({})\n", i * 4, x, g);
+                      baris += 1;
+                  }
               }
               unsafe {
-                  forge::sys::imgui::igBegin(c"Perekam".as_ptr().cast(), core::ptr::null_mut(), forge::sys::imgui::ImGuiWindowFlags(0));
+                  forge::sys::imgui::igBegin(c"Posisi".as_ptr().cast(), core::ptr::null_mut(), forge::sys::imgui::ImGuiWindowFlags(0));
                   let awal = t.isi.as_ptr();
                   forge::sys::imgui::igTextUnformatted(awal.cast(), awal.add(t.n).cast());
                   forge::sys::imgui::igEnd();
@@ -154,9 +133,9 @@ jobs:
       - name: Simpan hasil
         uses: actions/upload-artifact@v4
         with:
-          name: beta5d
+          name: beta6a
           path: |
-            beta5d/**/*.nro
-            beta5d/src/**
+            beta6a/**/*.nro
+            beta6a/src/**
           if-no-files-found: error
           
