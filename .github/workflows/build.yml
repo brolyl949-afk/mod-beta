@@ -1,25 +1,34 @@
+
 name: Build NRO beta
-on: workflow_dispatch
+
+on:
+  workflow_dispatch:
 
 jobs:
   build:
     runs-on: ubuntu-latest
+
     steps:
       - name: Pasang compiler ARM
         run: |
           sudo apt-get update
           sudo apt-get install -y gcc-arm-none-eabi binutils-arm-none-eabi libnewlib-arm-none-eabi
+
       - name: Pasang Rust nightly
         run: |
           rustup toolchain install nightly --component rust-src
           rustup default nightly
+
       - name: Pasang cargo-forge
         run: cargo install cargo-mhgu-forge
+
       - name: Buat dan build plugin
         run: |
           cargo forge new beta-test
           cd beta-test
+
           sed -i 's/^mhgu-forge = .*/mhgu-forge = { version = "2.0.0", features = ["imgui"] }/' Cargo.toml
+
           cat > src/lib.rs <<'RS'
           #![no_std]
 
@@ -28,22 +37,40 @@ jobs:
 
           static PANGGIL: AtomicU32 = AtomicU32::new(0);
           static KINI: AtomicU32 = AtomicU32::new(0);
-          static RIWAYAT: [AtomicU32; 12] = [const { AtomicU32::new(0) }; 12];
+          static RIWAYAT: [AtomicU32; 12] =
+              [const { AtomicU32::new(0) }; 12];
 
           #[forge::hook(offset = 0x268818)]
           fn pantau_hunter(actor: *const u8) -> u32 {
               if !actor.is_null() && (actor as usize) & 3 == 0 {
-                  let a = unsafe { core::ptr::read_volatile(actor.add(0x2506) as *const u16) } as u32;
-                  let b = unsafe { core::ptr::read_volatile(actor.add(0x250a) as *const u16) } as u32;
+                  let a = unsafe {
+                      core::ptr::read_volatile(
+                          actor.add(0x2506) as *const u16
+                      )
+                  } as u32;
+
+                  let b = unsafe {
+                      core::ptr::read_volatile(
+                          actor.add(0x250a) as *const u16
+                      )
+                  } as u32;
+
                   let v = (a << 16) | b;
+
                   PANGGIL.fetch_add(1, Relaxed);
+
                   if KINI.swap(v, Relaxed) != v {
                       for i in (1..12).rev() {
-                          RIWAYAT[i].store(RIWAYAT[i - 1].load(Relaxed), Relaxed);
+                          RIWAYAT[i].store(
+                              RIWAYAT[i - 1].load(Relaxed),
+                              Relaxed
+                          );
                       }
+
                       RIWAYAT[0].store(v, Relaxed);
                   }
               }
+
               original!(actor)
           }
 
@@ -55,7 +82,10 @@ jobs:
           impl Write for Teks {
               fn write_str(&mut self, s: &str) -> core::fmt::Result {
                   let k = s.len().min(self.isi.len() - self.n);
-                  self.isi[self.n..self.n + k].copy_from_slice(&s.as_bytes()[..k]);
+
+                  self.isi[self.n..self.n + k]
+                      .copy_from_slice(&s.as_bytes()[..k]);
+
                   self.n += k;
                   Ok(())
               }
@@ -63,28 +93,61 @@ jobs:
 
           #[forge::imgui_free_render]
           fn gambar() {
-              let mut t = Teks { isi: [0; 512], n: 0 };
+              let mut t = Teks {
+                  isi: [0; 512],
+                  n: 0,
+              };
+
               let v = KINI.load(Relaxed);
-              let _ = write!(t, "PEREKAM GS\npanggil: {}\nkini: {:04X} {:04X}\nriwayat (atas = terbaru):\n",
-                  PANGGIL.load(Relaxed), v >> 16, v & 0xffff);
+
+              let _ = write!(
+                  t,
+                  "PEREKAM GS\npanggil: {}\nkini: {:04X} {:04X}\nriwayat (atas = terbaru):\n",
+                  PANGGIL.load(Relaxed),
+                  v >> 16,
+                  v & 0xffff
+              );
+
               for r in RIWAYAT.iter() {
                   let v = r.load(Relaxed);
-                  let _ = write!(t, "{:04X} {:04X}\n", v >> 16, v & 0xffff);
+
+                  let _ = write!(
+                      t,
+                      "{:04X} {:04X}\n",
+                      v >> 16,
+                      v & 0xffff
+                  );
               }
+
               unsafe {
-                  forge::sys::imgui::igBegin(c"Perekam".as_ptr().cast(), core::ptr::null_mut(), 0);
+                  forge::sys::imgui::igBegin(
+                      c"Perekam".as_ptr().cast(),
+                      core::ptr::null_mut(),
+                      forge::sys::imgui::ImGuiWindowFlags_None,
+                  );
+
                   let awal = t.isi.as_ptr();
-                  forge::sys::imgui::igTextUnformatted(awal.cast(), awal.add(t.n).cast());
+
+                  forge::sys::imgui::igTextUnformatted(
+                      awal.cast(),
+                      awal.add(t.n).cast()
+                  );
+
                   forge::sys::imgui::igEnd();
               }
           }
 
           #[forge::entry]
           fn main() {
-              forge::install_hook!(forge::mem::text_addr(), pantau_hunter);
+              forge::install_hook!(
+                  forge::mem::text_addr(),
+                  pantau_hunter
+              );
           }
           RS
+
           cargo forge build --release
+
       - name: Simpan hasil
         uses: actions/upload-artifact@v4
         with:
@@ -93,3 +156,4 @@ jobs:
             beta-test/**/*.nro
             beta-test/src/**
           if-no-files-found: error
+          
