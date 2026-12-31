@@ -1,4 +1,4 @@
-name: Build NRO Intai Peluru
+name: Build NRO Tes Peluru
 on: workflow_dispatch
 
 jobs:
@@ -23,16 +23,13 @@ jobs:
           cat > src/lib.rs <<'RS'
           #![no_std]
           use core::fmt::Write;
-          use core::sync::atomic::{AtomicUsize, Ordering};
+          use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
-          // Plugin pengintai: mencari angka peluru di data hunter. Hanya membaca.
-          const N: usize = 0x3000;
-          static mut LAMA: [u8; N] = [0; N];
-          static mut TURUN: [u8; N] = [0; N];
-          static mut RUSAK: [bool; N] = [false; N];
-          static HUNTER: AtomicUsize = AtomicUsize::new(0);
+          static TEKAN: AtomicU32 = AtomicU32::new(0);
+          static TAHAN: AtomicU32 = AtomicU32::new(0);
+          static NILAI: AtomicU32 = AtomicU32::new(0);
 
-          struct Teks { isi: [u8; 1024], n: usize }
+          struct Teks { isi: [u8; 256], n: usize }
           impl Write for Teks {
               fn write_str(&mut self, s: &str) -> core::fmt::Result {
                   let k = s.len().min(self.isi.len() - self.n);
@@ -42,41 +39,25 @@ jobs:
               }
           }
 
-          unsafe fn ulang(actor: usize) {
-              let lama = core::ptr::addr_of_mut!(LAMA).cast::<u8>();
-              let turun = core::ptr::addr_of_mut!(TURUN).cast::<u8>();
-              let rusak = core::ptr::addr_of_mut!(RUSAK).cast::<bool>();
-              for i in 0..N {
-                  lama.add(i).write(((actor + i) as *const u8).read_volatile());
-                  turun.add(i).write(0);
-                  rusak.add(i).write(false);
-              }
-          }
-
           #[forge::hook(offset = 0x268818)]
-          fn pantau(actor: *const u8) -> u32 {
+          fn peluru(actor: *const u8) -> u32 {
               let a = actor as usize;
               if a != 0 && a & 3 == 0 {
                   unsafe {
-                      let zl = forge::input::Input::is_button_down(forge::input::Button::ZL);
-                      if HUNTER.load(Ordering::Relaxed) == 0 || zl {
-                          HUNTER.store(a, Ordering::Relaxed);
-                          ulang(a);
-                      } else if HUNTER.load(Ordering::Relaxed) == a {
-                          let lama = core::ptr::addr_of_mut!(LAMA).cast::<u8>();
-                          let turun = core::ptr::addr_of_mut!(TURUN).cast::<u8>();
-                          let rusak = core::ptr::addr_of_mut!(RUSAK).cast::<bool>();
-                          for i in 0..N {
-                              let v = ((a + i) as *const u8).read_volatile();
-                              let l = lama.add(i).read();
-                              if v == l { continue; }
-                              if l.wrapping_sub(v) == 1 {
-                                  turun.add(i).write(turun.add(i).read().saturating_add(1));
-                              } else if v < l {
-                                  rusak.add(i).write(true);
-                              }
-                              lama.add(i).write(v);
+                      let p = (a + 0x2B82) as *mut u8;
+                      let q = (a + 0x2B83) as *mut u8;
+                      let (x, y) = (p.read_volatile(), q.read_volatile());
+                      // hanya data yang mirip magasin: dua angka sama, 1 sampai 20
+                      if x == y && x >= 1 && x <= 20 {
+                          NILAI.store(x as u32, Relaxed);
+                          let zl = forge::input::Input::is_button_down(forge::input::Button::ZL);
+                          if zl && TAHAN.swap(1, Relaxed) == 0 {
+                              let ke = TEKAN.fetch_add(1, Relaxed) % 3;
+                              if ke == 0 { p.write_volatile(1); }
+                              if ke == 1 { q.write_volatile(1); }
+                              if ke == 2 { p.write_volatile(1); q.write_volatile(1); }
                           }
+                          if !zl { TAHAN.store(0, Relaxed); }
                       }
                   }
               }
@@ -85,21 +66,10 @@ jobs:
 
           #[forge::imgui_free_render]
           fn gambar() {
-              let mut t = Teks { isi: [0; 1024], n: 0 };
-              let _ = write!(t, "INTAI PELURU (ZL = ulang)\noffset: nilai (turun)");
+              let mut t = Teks { isi: [0; 256], n: 0 };
+              let _ = write!(t, "TES PELURU (ZL)\nmagasin: {}\ntekan ke: {}", NILAI.load(Relaxed), TEKAN.load(Relaxed));
               unsafe {
-                  let lama = core::ptr::addr_of!(LAMA).cast::<u8>();
-                  let turun = core::ptr::addr_of!(TURUN).cast::<u8>();
-                  let rusak = core::ptr::addr_of!(RUSAK).cast::<bool>();
-                  let mut n = 0;
-                  for i in 0..N {
-                      let d = turun.add(i).read();
-                      if d == 0 || d > 20 || rusak.add(i).read() { continue; }
-                      let _ = write!(t, "\n{:X}: {} ({})", i, lama.add(i).read(), d);
-                      n += 1;
-                      if n == 24 { break; }
-                  }
-                  forge::sys::imgui::igBegin(c"Intai Peluru".as_ptr().cast(), core::ptr::null_mut(), forge::sys::imgui::ImGuiWindowFlags(64));
+                  forge::sys::imgui::igBegin(c"Tes Peluru".as_ptr().cast(), core::ptr::null_mut(), forge::sys::imgui::ImGuiWindowFlags(64));
                   let awal = t.isi.as_ptr();
                   forge::sys::imgui::igTextUnformatted(awal.cast(), awal.add(t.n).cast());
                   forge::sys::imgui::igEnd();
@@ -108,7 +78,7 @@ jobs:
 
           #[forge::entry]
           fn main() {
-              forge::install_hook!(forge::mem::text_addr(), pantau);
+              forge::install_hook!(forge::mem::text_addr(), peluru);
           }
           RS
           cargo forge build --release
@@ -118,3 +88,4 @@ jobs:
           name: intai-peluru
           path: intai-peluru/**/*.nro
           if-no-files-found: error
+          
