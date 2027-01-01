@@ -1,4 +1,4 @@
-name: Build NRO Tes Peluru
+name: Build NRO Cari Attack
 on: workflow_dispatch
 
 jobs:
@@ -25,9 +25,8 @@ jobs:
           use core::fmt::Write;
           use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
-          static TEKAN: AtomicU32 = AtomicU32::new(0);
-          static TAHAN: AtomicU32 = AtomicU32::new(0);
-          static NILAI: AtomicU32 = AtomicU32::new(0);
+          static HASIL: [AtomicU32; 16] = [const { AtomicU32::new(0) }; 16];
+          static JUMLAH: AtomicU32 = AtomicU32::new(0);
 
           struct Teks { isi: [u8; 256], n: usize }
           impl Write for Teks {
@@ -40,24 +39,32 @@ jobs:
           }
 
           #[forge::hook(offset = 0x268818)]
-          fn peluru(actor: *const u8) -> u32 {
+          fn cari(actor: *const u8) -> u32 {
               let a = actor as usize;
               if a != 0 && a & 3 == 0 {
                   unsafe {
-                      let p = (a + 0x2B82) as *mut u8;
-                      let q = (a + 0x2B83) as *mut u8;
-                      let (x, y) = (p.read_volatile(), q.read_volatile());
-                      // hanya data yang mirip magasin: dua angka sama, 1 sampai 20
+                      let x = ((a + 0x2B82) as *const u8).read_volatile();
+                      let y = ((a + 0x2B83) as *const u8).read_volatile();
                       if x == y && x >= 1 && x <= 20 {
-                          NILAI.store(x as u32, Relaxed);
-                          let zl = forge::input::Input::is_button_down(forge::input::Button::ZL);
-                          if zl && TAHAN.swap(1, Relaxed) == 0 {
-                              let ke = TEKAN.fetch_add(1, Relaxed) % 3;
-                              if ke == 0 { p.write_volatile(1); }
-                              if ke == 1 { q.write_volatile(1); }
-                              if ke == 2 { p.write_volatile(1); q.write_volatile(1); }
+                          let mut n = 0;
+                          let mut o = 0;
+                          while o < 0x3000 && n < 16 {
+                              let v = ((a + o) as *const u16).read_volatile();
+                              let mut jenis = 0;
+                              if v == 346 { jenis = 1; }
+                              if v == 234 { jenis = 2; }
+                              if o & 3 == 0 {
+                                  let f = ((a + o) as *const f32).read_volatile();
+                                  if f == 346.0 { jenis = 3; }
+                                  if f > 233.0 && f < 235.0 { jenis = 4; }
+                              }
+                              if jenis != 0 {
+                                  HASIL[n].store(((jenis as u32) << 16) | o as u32, Relaxed);
+                                  n += 1;
+                              }
+                              o += 2;
                           }
-                          if !zl { TAHAN.store(0, Relaxed); }
+                          JUMLAH.store(n as u32, Relaxed);
                       }
                   }
               }
@@ -67,9 +74,14 @@ jobs:
           #[forge::imgui_free_render]
           fn gambar() {
               let mut t = Teks { isi: [0; 256], n: 0 };
-              let _ = write!(t, "TES PELURU (ZL)\nmagasin: {}\ntekan ke: {}", NILAI.load(Relaxed), TEKAN.load(Relaxed));
+              let n = JUMLAH.load(Relaxed) as usize;
+              let _ = write!(t, "CARI ATTACK\nketemu: {}\n", n);
+              for h in HASIL.iter().take(n) {
+                  let v = h.load(Relaxed);
+                  let _ = write!(t, "{:X}: tipe {}\n", v & 0xffff, v >> 16);
+              }
               unsafe {
-                  forge::sys::imgui::igBegin(c"Tes Peluru".as_ptr().cast(), core::ptr::null_mut(), forge::sys::imgui::ImGuiWindowFlags(64));
+                  forge::sys::imgui::igBegin(c"Cari Attack".as_ptr().cast(), core::ptr::null_mut(), forge::sys::imgui::ImGuiWindowFlags(64));
                   let awal = t.isi.as_ptr();
                   forge::sys::imgui::igTextUnformatted(awal.cast(), awal.add(t.n).cast());
                   forge::sys::imgui::igEnd();
@@ -78,7 +90,7 @@ jobs:
 
           #[forge::entry]
           fn main() {
-              forge::install_hook!(forge::mem::text_addr(), peluru);
+              forge::install_hook!(forge::mem::text_addr(), cari);
           }
           RS
           cargo forge build --release
